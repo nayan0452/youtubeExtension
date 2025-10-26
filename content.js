@@ -8,21 +8,43 @@ class YouTubeSentimentAnalyzer {
       enabled: true,
       showIcons: true,
       showLabels: true,
-      analysisDelay: 500
+      analysisDelay: 500,
+      modelType: 'onnx'
     };
     this.stats = { good: 0, bad: 0, neutral: 0 };
+    this.settingsReady = Promise.resolve();
+    this.modelReady = Promise.resolve();
+    this.currentModelType = 'onnx';
+    this.modelStatus = {
+      requested: 'onnx',
+      requestedLabel: 'Local ONNX model',
+      active: 'loading',
+      activeLabel: 'Loading…',
+      fallback: false,
+      lastError: null
+    };
     
     // Initialize AI model with error handling
     try {
       if (typeof AIModelManager !== 'undefined') {
         this.aiModel = new AIModelManager();
+        this.settingsReady = this.loadSettingsFromStorage();
+        this.modelReady = this.settingsReady;
       } else {
         console.warn('AIModelManager not available, using fallback analysis');
         this.aiModel = null;
+        this.modelStatus.active = 'simple';
+        this.modelStatus.activeLabel = this.getModelLabel('simple');
+        this.modelStatus.fallback = true;
+        this.modelStatus.lastError = 'AIModelManager unavailable';
       }
     } catch (error) {
       console.error('Failed to initialize AI model:', error);
       this.aiModel = null;
+      this.modelStatus.active = 'simple';
+      this.modelStatus.activeLabel = this.getModelLabel('simple');
+      this.modelStatus.fallback = true;
+      this.modelStatus.lastError = error?.message || 'Model initialization error';
     }
     
     this.init();
@@ -37,7 +59,8 @@ class YouTubeSentimentAnalyzer {
     }
   }
 
-  startAnalysis() {
+  async startAnalysis() {
+    await this.settingsReady;
     console.log('Starting YouTube sentiment analysis...');
     
     // Start observing for new comments
@@ -114,9 +137,13 @@ class YouTubeSentimentAnalyzer {
     this.processedComments.add(commentId);
 
     try {
-      const sentiment = await this.analyzeSentiment(commentText);
-      console.log(`Sentiment: ${sentiment} for comment: "${commentText.substring(0, 30)}..."`);
-      this.addSentimentIndicator(commentElement, sentiment);
+      const analysis = await this.analyzeSentiment(commentText);
+      const sentimentLabel = analysis?.sentiment ?? 'neutral';
+      const confidenceDisplay = typeof analysis?.confidence === 'number'
+        ? `${Math.round(analysis.confidence * 100)}%`
+        : 'n/a';
+      console.log(`Sentiment: ${sentimentLabel} (confidence ${confidenceDisplay}) for comment: "${commentText.substring(0, 30)}..."`);
+      this.addSentimentIndicator(commentElement, analysis);
     } catch (error) {
       console.error('Error analyzing sentiment:', error);
     }
@@ -159,19 +186,46 @@ class YouTubeSentimentAnalyzer {
     try {
       if (!this.aiModel) {
         // Fallback to simple analysis if AI model failed to initialize
-        const sentiment = this.simpleFallbackAnalysis(text);
-        this.updateStats(sentiment);
-        return sentiment;
+        this.modelStatus.active = 'simple';
+        this.modelStatus.activeLabel = this.getModelLabel('simple');
+        this.modelStatus.fallback = this.modelStatus.requested !== 'simple';
+        this.modelStatus.lastError = 'AI model unavailable, using fallback';
+        const fallbackResult = this.simpleFallbackAnalysis(text);
+        this.updateStats(fallbackResult.sentiment);
+        return fallbackResult;
       }
-      
-      const sentiment = await this.aiModel.predict(text);
-      this.updateStats(sentiment);
-      return sentiment;
+
+      const ready = await this.ensureModelReady();
+      if (!ready) {
+        const fallbackResult = this.simpleFallbackAnalysis(text);
+        this.modelStatus.activeLabel = this.getModelLabel('simple');
+        this.updateStats(fallbackResult.sentiment);
+        return fallbackResult;
+      }
+
+      const prediction = await this.aiModel.predict(text);
+      const result = this.normalizeSentimentResult(prediction);
+      const modelInUse = this.aiModel?.modelType || this.modelStatus.requested;
+      const activeLabel = this.aiModel?.modelLabel || this.aiModel?.getModelDisplayName?.(modelInUse) || modelInUse;
+      if (this.modelStatus.active !== modelInUse) {
+        this.modelStatus.active = modelInUse;
+      }
+      this.modelStatus.fallback = modelInUse !== this.modelStatus.requested;
+      if (!this.modelStatus.fallback) {
+        this.modelStatus.lastError = null;
+      }
+      this.modelStatus.activeLabel = activeLabel;
+      this.updateStats(result.sentiment);
+      return result;
     } catch (error) {
       console.error('Sentiment analysis failed:', error);
-      const sentiment = this.simpleFallbackAnalysis(text);
-      this.updateStats(sentiment);
-      return sentiment;
+      this.modelStatus.active = 'simple';
+      this.modelStatus.activeLabel = this.getModelLabel('simple');
+      this.modelStatus.fallback = this.modelStatus.requested !== 'simple';
+      this.modelStatus.lastError = error?.message || 'Prediction failed, using fallback';
+      const fallbackResult = this.simpleFallbackAnalysis(text);
+      this.updateStats(fallbackResult.sentiment);
+      return fallbackResult;
     }
   }
 
@@ -191,9 +245,29 @@ class YouTubeSentimentAnalyzer {
       if (lowerText.includes(word)) negativeScore++;
     });
 
-    if (positiveScore > negativeScore) return 'good';
-    if (negativeScore > positiveScore) return 'bad';
-    return 'neutral';
+    let sentiment = 'neutral';
+    if (positiveScore > negativeScore) {
+      sentiment = 'good';
+    } else if (negativeScore > positiveScore) {
+      sentiment = 'bad';
+    }
+
+    const totalScore = positiveScore + negativeScore;
+    let confidence = null;
+    if (totalScore > 0) {
+      const dominant = Math.max(positiveScore, negativeScore);
+      confidence = dominant === 0 ? 0.5 : dominant / totalScore;
+      if (positiveScore === negativeScore) {
+        confidence = 0.5;
+      }
+    } else {
+      confidence = 0;
+    }
+
+    return {
+      sentiment,
+      confidence
+    };
   }
 
   updateStats(sentiment) {
@@ -202,22 +276,85 @@ class YouTubeSentimentAnalyzer {
     }
   }
 
-  addSentimentIndicator(commentElement, sentiment) {
-    // Check if indicator already exists
-    if (commentElement.querySelector('.sentiment-indicator')) {
-      return;
+  getModelLabel(modelId) {
+    if (!modelId) {
+      return null;
     }
 
-    const indicator = document.createElement('div');
-    indicator.className = `sentiment-indicator sentiment-${sentiment}`;
-    
+    if (this.aiModel?.getModelDisplayName) {
+      const label = this.aiModel.getModelDisplayName(modelId);
+      if (label) {
+        return label;
+      }
+    }
+
+    switch (modelId) {
+      case 'onnx':
+        return 'Local ONNX model';
+      case 'simple':
+        return 'Keyword fallback';
+      case 'api':
+        return 'External API model';
+      default:
+        return modelId;
+    }
+  }
+
+  normalizeSentimentResult(result) {
+    if (result && typeof result === 'object' && typeof result.sentiment === 'string') {
+      return {
+        sentiment: result.sentiment,
+        confidence: this.clampConfidence(result.confidence)
+      };
+    }
+
+    if (typeof result === 'string') {
+      return {
+        sentiment: result,
+        confidence: null
+      };
+    }
+
+    return {
+      sentiment: 'neutral',
+      confidence: null
+    };
+  }
+
+  clampConfidence(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return null;
+    }
+    return Math.min(1, Math.max(0, value));
+  }
+
+  formatConfidence(confidence) {
+    if (typeof confidence !== 'number' || !Number.isFinite(confidence)) {
+      return null;
+    }
+    return `${(confidence * 100).toFixed(confidence >= 0.95 || confidence === 0 ? 0 : 1)}%`;
+  }
+
+  addSentimentIndicator(commentElement, analysis) {
+    const { sentiment, confidence } = this.normalizeSentimentResult(analysis);
     const icon = this.getSentimentIcon(sentiment);
     const label = sentiment.charAt(0).toUpperCase() + sentiment.slice(1);
-    
+    const confidenceText = this.formatConfidence(confidence);
+
+    const existingIndicator = commentElement.querySelector('.sentiment-indicator');
+    const indicator = existingIndicator || document.createElement('div');
+    indicator.classList.remove('sentiment-good', 'sentiment-bad', 'sentiment-neutral');
+    indicator.classList.add('sentiment-indicator', `sentiment-${sentiment}`);
+
     indicator.innerHTML = `
       <span class="sentiment-icon">${icon}</span>
       <span class="sentiment-label">${label}</span>
+      ${confidenceText ? `<span class="sentiment-confidence">${confidenceText}</span>` : ''}
     `;
+
+    if (existingIndicator) {
+      return;
+    }
 
     // Try multiple insertion points
     let inserted = false;
@@ -270,8 +407,130 @@ class YouTubeSentimentAnalyzer {
     this.clearIndicators();
     this.processedComments.clear();
     if (this.settings.enabled) {
-      this.processExistingComments();
+      this.modelReady
+        .catch(error => console.error('Model reinitialization failed:', error))
+        .finally(() => this.processExistingComments());
     }
+  }
+
+  async loadSettingsFromStorage() {
+    if (!chrome?.storage?.sync) {
+      return;
+    }
+
+    this.settingsReady = new Promise((resolve) => {
+      chrome.storage.sync.get([
+        'enableAnalysis',
+        'analysisDelay',
+        'showIcons',
+        'showLabels',
+        'modelType'
+      ], async (result) => {
+        this.settings.enabled = result.enableAnalysis !== false;
+        this.settings.analysisDelay = result.analysisDelay || this.settings.analysisDelay;
+        this.settings.showIcons = result.showIcons !== false;
+        this.settings.showLabels = result.showLabels !== false;
+        this.settings.modelType = result.modelType || 'onnx';
+        this.currentModelType = this.settings.modelType;
+        this.modelStatus.requested = this.settings.modelType;
+        this.modelStatus.requestedLabel = this.getModelLabel(this.settings.modelType);
+        if (this.aiModel) {
+          this.modelStatus.active = 'loading';
+          this.modelStatus.activeLabel = 'Loading…';
+          this.modelStatus.fallback = false;
+          this.modelStatus.lastError = null;
+        }
+
+        if (this.aiModel) {
+          this.modelReady = this.setModelType(this.settings.modelType);
+          await this.modelReady;
+          const activeId = this.aiModel?.modelType || this.modelStatus.active;
+          this.modelStatus.active = activeId;
+          this.modelStatus.activeLabel = this.aiModel?.modelLabel || this.getModelLabel(activeId);
+        }
+
+        resolve();
+      });
+    });
+
+    return this.settingsReady;
+  }
+
+  async ensureModelReady() {
+    if (!this.aiModel) {
+      return false;
+    }
+
+    try {
+      await this.modelReady;
+      return true;
+    } catch (error) {
+      console.error('Model readiness check failed:', error);
+      this.modelStatus.active = 'simple';
+      this.modelStatus.activeLabel = this.getModelLabel('simple');
+      this.modelStatus.fallback = this.modelStatus.requested !== 'simple';
+      this.modelStatus.lastError = error?.message || 'Model initialization failed';
+      return false;
+    }
+  }
+
+  setModelType(modelType) {
+    if (!this.aiModel) {
+      return Promise.resolve();
+    }
+
+    this.settings.modelType = modelType;
+    this.currentModelType = modelType;
+    this.modelStatus.requested = modelType;
+    this.modelStatus.requestedLabel = this.getModelLabel(modelType);
+    this.modelStatus.active = 'loading';
+    this.modelStatus.activeLabel = 'Loading…';
+    this.modelStatus.fallback = false;
+    this.modelStatus.lastError = null;
+
+    return (async () => {
+      try {
+        const initialized = await this.aiModel.initialize(modelType);
+        if (!initialized && modelType !== 'simple') {
+          console.warn(`Model "${modelType}" failed to initialize. Falling back to simple model.`);
+          await this.aiModel.initialize('simple');
+          this.modelStatus.active = 'simple';
+          this.modelStatus.activeLabel = this.getModelLabel('simple');
+          this.modelStatus.fallback = true;
+          this.modelStatus.lastError = `Failed to initialize "${modelType}" model`;
+        } else if (!initialized) {
+          console.warn('Simple model failed to initialize, using fallback analysis.');
+          this.modelStatus.active = 'simple';
+          this.modelStatus.activeLabel = this.getModelLabel('simple');
+          this.modelStatus.fallback = false;
+          this.modelStatus.lastError = 'Simple model initialization failed';
+        } else {
+          const activeId = this.aiModel?.modelType || modelType;
+          this.modelStatus.active = activeId;
+          this.modelStatus.activeLabel = this.aiModel?.modelLabel || this.getModelLabel(activeId);
+          this.modelStatus.fallback = false;
+          this.modelStatus.lastError = null;
+        }
+      } catch (error) {
+        console.error(`Failed to initialize model "${modelType}":`, error);
+        if (modelType !== 'simple') {
+          await this.aiModel.initialize('simple');
+          this.modelStatus.active = 'simple';
+          this.modelStatus.activeLabel = this.getModelLabel('simple');
+          this.modelStatus.fallback = true;
+          this.modelStatus.lastError = error?.message || `Failed to initialize "${modelType}"`;
+        } else {
+          this.modelStatus.active = 'simple';
+          this.modelStatus.activeLabel = this.getModelLabel('simple');
+          this.modelStatus.fallback = false;
+          this.modelStatus.lastError = error?.message || 'Failed to initialize simple model';
+        }
+      }
+    })();
+  }
+
+  getModelStatus() {
+    return { ...this.modelStatus };
   }
 }
 
@@ -305,11 +564,18 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         break;
         
       case 'getStats':
-        sendResponse({ stats: analyzer.stats });
+        sendResponse({ stats: analyzer.stats, modelStatus: analyzer.getModelStatus() });
         break;
         
       case 'settingsUpdated':
         analyzer.settings = { ...analyzer.settings, ...request.settings };
+        if (request.settings?.modelType && request.settings.modelType !== analyzer.currentModelType) {
+          analyzer.modelReady = analyzer.setModelType(request.settings.modelType);
+        }
+        if (request.settings?.modelType) {
+          analyzer.modelStatus.requested = request.settings.modelType;
+          analyzer.modelStatus.requestedLabel = analyzer.getModelLabel(request.settings.modelType);
+        }
         analyzer.applySettings();
         sendResponse({ success: true });
         break;

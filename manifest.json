@@ -14,8 +14,21 @@
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/watch*"],
-      "js": ["test-simple.js", "content.js"],
+      "js": ["libs/ort.min.js", "ai-model-integration.js", "content.js"],
       "css": ["styles.css"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "models/*",
+        "libs/*"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://*.youtube.com/*"
+      ]
     }
   ],
   "background": {

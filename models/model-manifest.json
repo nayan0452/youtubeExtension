@@ -1,0 +1,69 @@
+{
+  "models": [
+    {
+      "id": "onnx",
+      "label": "TinyBERT ONNX (default)",
+      "description": "TinyBERT sentiment classifier shipped with the extension.",
+      "files": {
+        "config": "models/onnx/config.json",
+        "tokenizerConfig": "models/onnx/tokenizer_config.json",
+        "tokenizerJson": "models/onnx/tokenizer.json",
+        "specialTokensMap": "models/onnx/special_tokens_map.json",
+        "vocab": "models/onnx/vocab.txt",
+        "model": "models/onnx/model.onnx"
+      },
+      "maxSequenceLength": 128,
+      "sessionOptions": {
+        "executionProviders": ["wasm"],
+        "graphOptimizationLevel": "all"
+      }
+    },
+    {
+      "id": "model1",
+      "label": "Model 1 (add your files)",
+      "description": "Place the first custom model assets under models/model1/ and update these paths when ready.",
+      
+      "files": {
+        "config": "models/model1/config.json",
+        "tokenizerConfig": "models/model1/tokenizer_config.json",
+        "tokenizerJson": "models/model1/tokenizer.json",
+        "specialTokensMap": "models/model1/special_tokens_map.json",
+        "vocab": "models/model1/vocab.txt",
+        "model": "models/model1/model.onnx"
+      },
+      "maxSequenceLength": 128,
+      "sessionOptions": {
+        "executionProviders": ["wasm"],
+        "graphOptimizationLevel": "all"
+      }
+    },
+    {
+      "id": "model2",
+      "label": "Model 2 (add your files)",
+      "description": "Drop a second custom model under models/model2/ then flip disabled to false.",
+      "disabled": true,
+      "files": {
+        "config": "models/model2/config.json",
+        "tokenizerConfig": "models/model2/tokenizer_config.json",
+        "tokenizerJson": "models/model2/tokenizer.json",
+        "specialTokensMap": "models/model2/special_tokens_map.json",
+        "vocab": "models/model2/vocab.txt",
+        "model": "models/model2/model.onnx"
+      }
+    },
+    {
+      "id": "model3",
+      "label": "Model 3 (add your files)",
+      "description": "Use this slot for a third custom model. Update the file paths once assets are added.",
+      "disabled": true,
+      "files": {
+        "config": "models/model3/config.json",
+        "tokenizerConfig": "models/model3/tokenizer_config.json",
+        "tokenizerJson": "models/model3/tokenizer.json",
+        "specialTokensMap": "models/model3/special_tokens_map.json",
+        "vocab": "models/model3/vocab.txt",
+        "model": "models/model3/model.onnx"
+      }
+    }
+  ]
+}

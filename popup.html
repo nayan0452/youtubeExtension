@@ -26,6 +26,13 @@
       color: #666;
     }
     
+    .engine-status {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #1976d2;
+      text-align: center;
+    }
+    
     .stats {
       display: flex;
       justify-content: space-around;
@@ -57,6 +64,26 @@
     
     .controls {
       margin-top: 20px;
+    }
+
+    .model-picker {
+      margin-bottom: 15px;
+    }
+
+    .model-picker label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #444;
+      margin-bottom: 5px;
+    }
+
+    .model-picker select {
+      width: 100%;
+      padding: 8px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 13px;
     }
     
     .button {
@@ -116,6 +143,7 @@
   <div class="header">
     <div class="title">YouTube Sentiment</div>
     <div class="subtitle">Comment Analysis Extension</div>
+    <div class="engine-status" id="modelStatus">Engine: Loading…</div>
   </div>
   
   <div class="stats">
@@ -134,6 +162,11 @@
   </div>
   
   <div class="controls">
+    <div class="model-picker">
+      <label for="modelSelect">Model</label>
+      <select id="modelSelect"></select>
+    </div>
+
     <div class="toggle">
       <span>Enable Analysis</span>
       <div class="switch active" id="toggleSwitch"></div>

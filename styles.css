@@ -44,6 +44,12 @@
   letter-spacing: 0.5px;
 }
 
+.sentiment-confidence {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
 /* Dark mode support */
 [dark] .sentiment-indicator {
   background-color: rgba(0, 0, 0, 0.8);

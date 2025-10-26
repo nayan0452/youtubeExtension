@@ -43,7 +43,7 @@ async function runClassification() {
         console.log('Model loaded successfully!');
 
         // 3. Define the text to classify
-        const textToPredict = "Rockstar....Best album till now.. I can't explain my feelings while listening to this song";
+        const textToPredict = "din bhar ki khabar | news of the day, hindi news india | top | Bihar news |rahul gandhi |sansad news";
         console.log(`\nInput Text: "${textToPredict}"`);
 
         // 4. Manually tokenize the text
